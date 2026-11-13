@@ -90,7 +90,11 @@ def make_handler(output_root: Path) -> type[BaseHTTPRequestHandler]:
                 source = folder / "input.fasta"
                 source.write_text(text, encoding="utf-8")
                 try:
-                    generate_report(source, folder, accession=accession)
+                    # This server is documented root-mounted (form action "/run"), so the
+                    # report's "Analyse another protein" link must point at "/"; the
+                    # default "../../" happens to resolve the same way here, but stating
+                    # it keeps the link correct if the report path ever changes.
+                    generate_report(source, folder, accession=accession, home_url="/")
                 finally:
                     source.unlink(missing_ok=True)
             except (SequenceError, UnicodeError, OSError, ValueError) as exc:

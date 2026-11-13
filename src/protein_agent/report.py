@@ -100,6 +100,29 @@ def _evidence_label(items: list[dict] | None) -> str:
     )
 
 
+def _native_evidence_label(evidences: list[dict] | None) -> str:
+    """Label evidence in UniProt's native shape (evidenceCode / source / id)."""
+    return _evidence_label(
+        [
+            {"code": item.get("evidenceCode"), "source": item.get("source"), "id": item.get("id")}
+            for item in evidences or []
+            if isinstance(item, dict)
+        ]
+    )
+
+
+def _xref_label(references: list[dict]) -> str:
+    return ", ".join(
+        " ".join(str(value) for value in (item.get("database"), item.get("id")) if value)
+        for item in references
+        if isinstance(item, dict)
+    )
+
+
+def _bullets(values: list[str]) -> str:
+    return "<ul>" + "".join(f"<li>{html.escape(value)}</li>" for value in values) + "</ul>"
+
+
 def _feature_position(feature: dict) -> str:
     start, end = feature.get("start"), feature.get("end")
     if start is None and end is None:
@@ -131,14 +154,7 @@ def _feature_detail(feature: dict) -> str:
         parts.append("feature: " + str(feature["feature_id"]))
     cross_references = feature.get("cross_references") or []
     if cross_references:
-        parts.append(
-            "cross-references: "
-            + ", ".join(
-                " ".join(str(value) for value in (item.get("database"), item.get("id")) if value)
-                for item in cross_references
-                if isinstance(item, dict)
-            )
-        )
+        parts.append("cross-references: " + _xref_label(cross_references))
     evidence = _evidence_label(feature.get("evidence"))
     if evidence:
         parts.append("evidence: " + evidence)
@@ -160,17 +176,7 @@ def _comment_texts(comment: dict) -> list[str]:
     for item in comment.get("texts") or []:
         if isinstance(item, dict) and item.get("value"):
             text = str(item["value"])
-            evidence = _evidence_label(
-                [
-                    {
-                        "code": evidence_item.get("evidenceCode"),
-                        "source": evidence_item.get("source"),
-                        "id": evidence_item.get("id"),
-                    }
-                    for evidence_item in item.get("evidences") or []
-                    if isinstance(evidence_item, dict)
-                ]
-            )
+            evidence = _native_evidence_label(item.get("evidences"))
             values.append(text + (f" (evidence: {evidence})" if evidence else ""))
     return values
 
@@ -186,11 +192,7 @@ def _text_comment_section(
     ]
     if not values:
         return f"<h3>{html.escape(title)}</h3><p>{html.escape(empty)}</p>"
-    return (
-        f"<h3>{html.escape(title)}</h3><ul>"
-        + "".join(f"<li>{html.escape(value)}</li>" for value in values)
-        + "</ul>"
-    )
+    return f"<h3>{html.escape(title)}</h3>{_bullets(values)}"
 
 
 def _pdb_section(cross_references: list[dict], comments: list[dict]) -> str:
@@ -257,25 +259,13 @@ def _pdb_section(cross_references: list[dict], comments: list[dict]) -> str:
         ]
         if position_text:
             parts.append("positions: " + ", ".join(position_text))
-        evidence = _evidence_label(
-            [
-                {
-                    "code": item.get("evidenceCode"),
-                    "source": item.get("source"),
-                    "id": item.get("id"),
-                }
-                for item in comment.get("evidences") or []
-                if isinstance(item, dict)
-            ]
-        )
+        evidence = _native_evidence_label(comment.get("evidences"))
         if evidence:
             parts.append("evidence: " + evidence)
         mass_spec.append("; ".join(parts) or "Mass-spectrometry annotation returned")
     output += "<h3>Mass-spectrometry protocol</h3>"
     if mass_spec:
-        output += (
-            "<ul>" + "".join(f"<li>{html.escape(value)}</li>" for value in mass_spec) + "</ul>"
-        )
+        output += _bullets(mass_spec)
     else:
         output += "<p>Mass-spectrometry protocol details are not annotated in this entry.</p>"
     return output
@@ -294,17 +284,7 @@ def _localisation_section(comments: list[dict], features: list[dict]) -> str:
                 if node.get("value"):
                     parts.append(str(node["value"]))
                 evidence_items.extend(node.get("evidences") or [])
-            evidence = _evidence_label(
-                [
-                    {
-                        "code": evidence_item.get("evidenceCode"),
-                        "source": evidence_item.get("source"),
-                        "id": evidence_item.get("id"),
-                    }
-                    for evidence_item in evidence_items
-                    if isinstance(evidence_item, dict)
-                ]
-            )
+            evidence = _native_evidence_label(evidence_items)
             if evidence:
                 parts.append("evidence: " + evidence)
             if parts:
@@ -325,9 +305,7 @@ def _localisation_section(comments: list[dict], features: list[dict]) -> str:
         )
     output = "<h3>Localisation</h3>"
     if locations:
-        output += (
-            "<ul>" + "".join(f"<li>{html.escape(value)}</li>" for value in locations) + "</ul>"
-        )
+        output += _bullets(locations)
     if topology:
         output += (
             "<table>"
@@ -350,32 +328,13 @@ def _catalytic_section(comments: list[dict]) -> str:
             parts.append("EC " + str(reaction["ecNumber"]))
         reaction_refs = reaction.get("reactionCrossReferences") or []
         if reaction_refs:
-            parts.append(
-                "reaction cross-references: "
-                + ", ".join(
-                    " ".join(
-                        str(value) for value in (item.get("database"), item.get("id")) if value
-                    )
-                    for item in reaction_refs
-                    if isinstance(item, dict)
-                )
-            )
+            parts.append("reaction cross-references: " + _xref_label(reaction_refs))
         physiological = comment.get("physiologicalReactions") or []
         for item in physiological:
             direction = item.get("directionType") if isinstance(item, dict) else None
             if direction:
                 parts.append("physiological direction: " + str(direction))
-        evidence = _evidence_label(
-            [
-                {
-                    "code": item.get("evidenceCode"),
-                    "source": item.get("source"),
-                    "id": item.get("id"),
-                }
-                for item in reaction.get("evidences") or []
-                if isinstance(item, dict)
-            ]
-        )
+        evidence = _native_evidence_label(reaction.get("evidences"))
         if evidence:
             parts.append("evidence: " + evidence)
         if parts:
@@ -385,11 +344,7 @@ def _catalytic_section(comments: list[dict]) -> str:
             "<h3>Catalytic activity</h3>"
             "<p>Catalytic activity is not annotated in this UniProt entry.</p>"
         )
-    return (
-        "<h3>Catalytic activity</h3><ul>"
-        + "".join(f"<li>{html.escape(value)}</li>" for value in reactions)
-        + "</ul>"
-    )
+    return "<h3>Catalytic activity</h3>" + _bullets(reactions)
 
 
 def _ppi_section(interactions: list[dict], cross_references: list[dict]) -> str:
@@ -464,11 +419,7 @@ def _domain_section(
     else:
         output += "<p>No residue-level domain boundaries are annotated in this entry.</p>"
     if domain_comments:
-        output += (
-            "<ul>"
-            + "".join(f"<li>{html.escape(value)}</li>" for value in domain_comments)
-            + "</ul>"
-        )
+        output += _bullets(domain_comments)
     if domain_refs:
         output += (
             "<p><strong>Domain database cross-references:</strong> "
@@ -842,8 +793,49 @@ def render_foldseek_section(data: dict) -> str:
     )
 
 
-def render_html(data: dict, *, generated_at: str) -> str:
-    """Render only escaped input/data; never execute arbitrary HTML from a FASTA header."""
+_REPORT_CSS = """\
+:root { --ink: #172033; --muted: #64748b; --line: #dbe4ee; --brand: #0e7490; --surface: #fff; }
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; font: 1rem/1.58 system-ui, -apple-system, sans-serif; color: var(--ink); background: #f4f7f9; }
+.report-shell { width: min(920px, calc(100% - 2rem)); margin-inline: auto; }
+.report-header { padding: 3.2rem 0 2.3rem; color: white; background: linear-gradient(135deg, #164e63, #0e7490 58%, #2563eb); }
+.report-header h1 { margin: 0 0 .65rem; font-size: clamp(2rem, 7vw, 3.5rem); line-height: 1.05; letter-spacing: -.045em; }
+.report-header p { margin: .3rem 0; color: #e6f7fb; }
+.report-header a { color: white; }
+main { padding-block: 2rem 4rem; }
+h2 { margin: 2.6rem 0 .8rem; font-size: 1.45rem; line-height: 1.2; letter-spacing: -.02em; }
+p { max-width: 76ch; }
+table { display: table; width: 100%; margin: 0 0 1.5rem; border-collapse: separate; border-spacing: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); box-shadow: 0 7px 24px rgba(15, 23, 42, .045); }
+th, td { padding: .7rem .85rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+tr:last-child th, tr:last-child td { border-bottom: 0; }
+th { width: 42%; color: #334155; font-weight: 650; }
+img { display: block; max-width: 100%; height: auto; padding: .5rem; border: 1px solid var(--line); border-radius: 16px; background: white; box-shadow: 0 12px 32px rgba(15, 23, 42, .07); }
+.note { margin: 2rem 0; padding: 1rem 1.2rem; border-left: 4px solid var(--brand); border-radius: 0 12px 12px 0; background: #e8f5f7; }
+details { margin: 1rem 0; border: 1px solid var(--line); border-radius: 14px; background: white; box-shadow: 0 5px 18px rgba(15, 23, 42, .035); }
+summary { cursor: pointer; padding: 1rem 1.1rem; font-weight: 700; }
+details > p, details > table { margin-left: 1.1rem; margin-right: 1.1rem; width: calc(100% - 2.2rem); }
+a { color: #0369a1; text-underline-offset: .16em; }
+a:hover { text-decoration-thickness: 2px; }
+@media (max-width: 600px) {
+  .report-header { padding-top: 2.2rem; }
+  th, td { display: block; width: 100%; }
+  th { padding-bottom: .2rem; border-bottom: 0; }
+  td { padding-top: .2rem; }
+  tr:last-child th { border-bottom: 0; }
+}
+"""
+
+
+def render_html(data: dict, *, generated_at: str, home_url: str = "../../") -> str:
+    """Render only escaped input/data; never execute arbitrary HTML from a FASTA header.
+
+    ``home_url`` is where the page's "Analyse another protein" link points. The default
+    "../../" is correct only for a report served directly out of its own directory tree
+    (e.g. the local web server's ``/results/<token>/report.html``); a deployment mounted
+    deeper must pass an absolute, prefix-aware URL instead, because a relative link
+    cannot know the mount point it will be served under.
+    """
     ext = data["molar_extinction_coefficient_M-1cm-1"]
     rows = [
         _row("Length", f"{data['length_residues']} residues"),
@@ -853,7 +845,7 @@ def render_html(data: dict, *, generated_at: str) -> str:
         _row("Average hydropathy (GRAVY)", data["gravy_kyte_doolittle"]),
         _row("Aromatic amino-acid fraction", f"{data['aromaticity_iron_dos_santos']:.1%}"),
         _row(
-            "Instability index (sequence estimate) [> 40 predicted to be stable]",
+            "Instability index (sequence estimate; > 40 predicts an unstable protein)",
             data["instability_index_guruprasad"],
         ),
         _row("A280 extinction coefficient (reduced)", f"{ext['reduced']} M⁻¹ cm⁻¹"),
@@ -932,14 +924,13 @@ def render_html(data: dict, *, generated_at: str) -> str:
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Protein analysis report</title><style>
-:root{{--ink:#172033;--muted:#64748b;--line:#dbe4ee;--brand:#0e7490;--surface:#fff}}*{{box-sizing:border-box}}html{{scroll-behavior:smooth}}body{{margin:0;font:1rem/1.58 system-ui,-apple-system,sans-serif;color:var(--ink);background:#f4f7f9}}.report-shell{{width:min(920px,calc(100% - 2rem));margin-inline:auto}}.report-header{{padding:3.2rem 0 2.3rem;color:white;background:linear-gradient(135deg,#164e63,#0e7490 58%,#2563eb)}}.report-header h1{{margin:0 0 .65rem;font-size:clamp(2rem,7vw,3.5rem);line-height:1.05;letter-spacing:-.045em}}.report-header p{{margin:.3rem 0;color:#e6f7fb}}.report-header a{{color:white}}main{{padding-block:2rem 4rem}}h2{{margin:2.6rem 0 .8rem;font-size:1.45rem;line-height:1.2;letter-spacing:-.02em}}p{{max-width:76ch}}table{{display:table;width:100%;margin:0 0 1.5rem;border-collapse:separate;border-spacing:0;overflow:hidden;border:1px solid var(--line);border-radius:14px;background:var(--surface);box-shadow:0 7px 24px rgba(15,23,42,.045)}}th,td{{padding:.7rem .85rem;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}}tr:last-child th,tr:last-child td{{border-bottom:0}}th{{width:42%;color:#334155;font-weight:650}}img{{display:block;max-width:100%;height:auto;padding:.5rem;border:1px solid var(--line);border-radius:16px;background:white;box-shadow:0 12px 32px rgba(15,23,42,.07)}}.note{{margin:2rem 0;padding:1rem 1.2rem;border-left:4px solid var(--brand);border-radius:0 12px 12px 0;background:#e8f5f7}}details{{margin:1rem 0;border:1px solid var(--line);border-radius:14px;background:white;box-shadow:0 5px 18px rgba(15,23,42,.035)}}summary{{cursor:pointer;padding:1rem 1.1rem;font-weight:700}}details>p,details>table{{margin-left:1.1rem;margin-right:1.1rem;width:calc(100% - 2.2rem)}}a{{color:#0369a1;text-underline-offset:.16em}}a:hover{{text-decoration-thickness:2px}}@media(max-width:600px){{.report-header{{padding-top:2.2rem}}th,td{{display:block;width:100%}}th{{padding-bottom:.2rem;border-bottom:0}}td{{padding-top:.2rem}}tr:last-child th{{border-bottom:0}}}}
-</style></head><body><header class="report-header"><div class="report-shell"><h1>Protein analysis report</h1>
+{_REPORT_CSS}</style></head><body><header class="report-header"><div class="report-shell"><h1>Protein analysis report</h1>
 <p><strong>Analysed protein:</strong> {html.escape(data["header"])} · {data["length_residues"]} residues</p>
-<p>Created {html.escape(generated_at)} UTC · <a href="../../">Analyse another protein</a></p></div></header><main class="report-shell">
+<p>Created {html.escape(generated_at)} UTC · <a href="{html.escape(home_url, quote=True)}">Analyse another protein</a></p></div></header><main class="report-shell">
 {preliminary}
 <h2>At a glance</h2><table>{"".join(rows)}</table>
 <h2>Hydropathy along the sequence</h2>
-<p>Positive values are more hydrophobic - negative values are more hydrophilic.</p>
+<p>Positive values are more hydrophobic; negative values are more hydrophilic.</p>
 <img src="hydropathy.png" alt="Hydropathy profile across the submitted sequence">
 <p><a href="hydropathy.png" download>Download the hydropathy image</a></p>
 {disorder_section}
@@ -978,6 +969,7 @@ def generate_report(
     accession: str = "",
     run_foldseek: bool = False,
     lightweight: bool = False,
+    home_url: str = "../../",
 ) -> Path:
     raw_input = ""
     if input_path is not None:
@@ -1091,7 +1083,8 @@ def generate_report(
     report = output_dir / "report.html"
     temporary_html = output_dir / ".report.html.tmp"
     temporary_html.write_text(
-        render_html(data, generated_at=data["generated_at_utc"]), encoding="utf-8"
+        render_html(data, generated_at=data["generated_at_utc"], home_url=home_url),
+        encoding="utf-8",
     )
     temporary_html.replace(report)
     return report
@@ -1118,6 +1111,11 @@ def main() -> int:
         action="store_true",
         help="compute only from the submitted sequence; defer all UniProt and structural retrieval",
     )
+    parser.add_argument(
+        "--home-url",
+        default="../../",
+        help="absolute, prefix-aware URL for the report's 'Analyse another protein' link",
+    )
     args = parser.parse_args()
     try:
         report = generate_report(
@@ -1126,6 +1124,7 @@ def main() -> int:
             accession=args.accession,
             run_foldseek=args.foldseek,
             lightweight=args.lightweight,
+            home_url=args.home_url,
         )
     except (SequenceError, OSError, UnicodeError, ValueError) as exc:
         print(f"Report not generated: {exc}", file=sys.stderr)
