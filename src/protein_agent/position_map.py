@@ -25,6 +25,8 @@ matplotlib.use("Agg")  # headless node: no display, write files only
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 from matplotlib.patches import Rectangle
+from matplotlib.ticker import MaxNLocator
+from matplotlib.transforms import blended_transform_factory
 
 # Track order is the priority a designer reads in: glycosylation first, then other PTMs,
 # then the features that bound a construct.
@@ -55,6 +57,13 @@ TRACK_COLORS: dict[str, str] = {
 SPAN_TRACKS = {"Transmembrane / topology", "Domain", "Variants"}
 MAX_LABELLED_POSITIONS = 24
 MAX_RENDERED_PER_TRACK = 400
+# Smallest on-image thickness a span band may take, in points. Bands used to be a fixed
+# 0.4 data units tall, which pinned their pixel height to the track count; the floor
+# below keeps a band legible whatever the axes is squeezed to.
+MIN_BAND_PT = 11.5
+# Radius of the circle markers, in points; half of it becomes the axis-edge pad so a
+# marker at position 1 or at position `length` is not sliced in half by the spine.
+MARKER_SIZE_PT = 7.5
 
 __all__ = [
     "MAX_LABELLED_POSITIONS",
@@ -173,8 +182,17 @@ def plot_position_map(
 
     height = max(2.6, 0.52 * len(active) + 1.5)
     fig, ax = plt.subplots(figsize=(9.6, height))
+    y0, y1 = 0.2, len(active) + 0.8
+    y_span = y1 - y0
+    # Span bands are drawn with x in data units but y in AXES FRACTION, so their on-image
+    # thickness can be floored in pixels after the layout is known instead of being pinned
+    # to 0.4 data units (which went thin as the track count grew).
+    band_transform = blended_transform_factory(ax.transData, ax.transAxes)
+    label_transform = blended_transform_factory(ax.transAxes, ax.transData)
+    band_rects: list[Rectangle] = []
     for row, name in enumerate(active):
         y = len(active) - row
+        y_frac = (y - y0) / y_span
         color = TRACK_COLORS.get(name, "#334155")
         predicted = "predicted" in name
         for start, end, _detail in tracks[name]:
@@ -232,19 +250,21 @@ def plot_position_map(
                         zorder=3,
                     )
             else:
-                ax.add_patch(
-                    Rectangle(
-                        (start, y - 0.2),
-                        max(1, end - start),
-                        0.4,
-                        facecolor=color,
-                        edgecolor=color,
-                        alpha=0.35,
-                        zorder=2,
-                    )
+                band_frac = 0.4 / y_span  # provisional; re-floored in px after layout
+                rect = Rectangle(
+                    (start, y_frac - band_frac / 2),
+                    max(1, end - start),
+                    band_frac,
+                    transform=band_transform,
+                    facecolor=color,
+                    edgecolor=color,
+                    alpha=0.35,
+                    zorder=2,
                 )
+                ax.add_patch(rect)
+                band_rects.append(rect)
         ax.text(
-            -length * 0.012,
+            -0.012,
             y,
             name,
             ha="right",
@@ -252,13 +272,18 @@ def plot_position_map(
             fontsize=7.8,
             color="#1f2937",
             clip_on=False,
+            transform=label_transform,
         )
 
     ax.axhline(0.45, color="#94a3b8", lw=0.8, zorder=1)
-    ax.set_xlim(0, length)
-    ax.set_ylim(0.2, len(active) + 0.8)
+    # Residue-centred bounds: residue N is AT x=N, so half a residue of margin exists at
+    # each end instead of the old 0..length bounds that put the position-`length` marker
+    # exactly on the spine and sliced it in half. An extra half-marker pad (added below,
+    # once the axes box is known in pixels) keeps even the position-1 marker whole.
+    ax.set_xlim(0.5, length + 0.5)
+    ax.set_ylim(y0, y1)
     ax.set_yticks([])
-    #ax.set_xlabel("residue position", fontsize=9)
+    ax.set_xlabel("residue position", fontsize=9)
     ax.tick_params(labelsize=8)
     for spine in ("top", "right", "left"):
         ax.spines[spine].set_visible(False)
@@ -268,6 +293,41 @@ def plot_position_map(
         loc="left",
         pad=10,
     )
+
+    fig.tight_layout()
+    # Ask Agg for the renderer explicitly rather than trusting fig.canvas to have been
+    # promoted to FigureCanvasAgg by the preceding draw calls; a bare FigureCanvasBase has
+    # no get_renderer and would raise on any path that reaches here without one.
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+
+    renderer = FigureCanvasAgg(fig).get_renderer()
+    axes_bb = ax.get_window_extent(renderer)
+    dpi = fig.dpi
+
+    # Half-marker pad beyond the residue-centred bounds, so a marker at position 1 or at
+    # position `length` is not clipped by the spine even when one residue is well under
+    # one pixel wide (long sequences). Position N stays exactly above the N tick.
+    pad_px = MARKER_SIZE_PT * dpi / 144.0 + 1.0
+    pad_data = pad_px / axes_bb.width * length
+    ax.set_xlim(0.5 - pad_data, length + 0.5 + pad_data)
+    locator = MaxNLocator(integer=True)
+    ax.set_xticks(
+        [
+            tick
+            for tick in locator.tick_values(0.5 - pad_data, length + 0.5 + pad_data)
+            if 1 <= tick <= length and float(tick).is_integer()
+        ]
+    )
+
+    # Floor the span-band thickness in physical pixels: whatever the track count (and
+    # hence the figure height), a band never renders thinner than MIN_BAND_PT, while
+    # never growing past 0.6 of a row so neighbouring bands cannot touch.
+    min_band_frac = (MIN_BAND_PT * dpi / 72.0) / axes_bb.height
+    band_frac = min(0.6 / y_span, max(0.4 / y_span, min_band_frac))
+    for rect in band_rects:
+        centre = rect.get_y() + rect.get_height() / 2
+        rect.set_height(band_frac)
+        rect.set_y(centre - band_frac / 2)
 
     handles = [
         Line2D(
@@ -310,20 +370,26 @@ def plot_position_map(
             label="disulfide: paired tick marks join two bonded cysteines",
         ),
     ]
+    # Anchor the legend below the x-axis label: measure the label's rendered extent and
+    # park the legend's top edge a few pixels under it. A fixed sub-axes offset collided
+    # with a free-text footnote once already, so the offset is derived from the measured
+    # label box instead of guessed. The filled/hollow distinction is carried by the legend
+    # entries themselves; the caveat lives in the returned payload and the page.
+    xlabel_bb = ax.xaxis.label.get_window_extent(renderer)
+    if xlabel_bb.height > 0:
+        anchor_y = -(axes_bb.y0 - xlabel_bb.y0 + 4.0) / axes_bb.height
+    else:
+        anchor_y = -0.16 / max(1, height / 3)
     ax.legend(
         handles=handles,
         loc="upper left",
-        bbox_to_anchor=(0.0, -0.16 / max(1, height / 3)),
+        bbox_to_anchor=(0.0, anchor_y),
         fontsize=7.5,
         frameon=False,
         ncol=2,
         columnspacing=1.4,
         handletextpad=0.5,
     )
-    # The filled/hollow distinction is carried by the legend entries themselves. A second
-    # free-text footnote at the same sub-axes offset collided with the last legend row,
-    # so the caveat lives in the returned payload and the page instead of on the image.
-    fig.tight_layout()
 
     destination = Path(out_path)
     destination.parent.mkdir(parents=True, exist_ok=True)
