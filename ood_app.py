@@ -136,7 +136,32 @@ def _bounded_text(value, limit=2000):
     return text[-limit:]
 
 
-def submit_report_job(folder):
+# Where the report's "Analyse another protein" link points. It must be an absolute,
+# site-root-relative path with no traversal, doubled slashes, backslashes, or
+# whitespace/control characters: a relative "../../" would be resolved against the OOD
+# mount prefix and 404, and the value is interpolated into the generated report page.
+# This is site configuration derived from SCRIPT_NAME, never user input.
+# The unreserved/sub-delim set plus an internal single '/'. Two traps here, both learned the
+# hard way: '%-' inside a class is parsed as the RANGE %..- (swallowing % & ' ( ) * + , - .)
+# rather than as literal '%' and '-', so '-' is escaped and '%' is left out; and '%' must not
+# rejoin the class as an alternative either, or a lone '%zz' passes. Every '%' in the path is
+# therefore validated as exactly %XX by the separate check below.
+HOME_URL_PATH = re.compile(r"/[A-Za-z0-9._~!$&'()*+,;=:@\-/]*\Z")
+PERCENT_ESCAPE = re.compile(r"(?:%[0-9A-Fa-f]{2})+\Z")
+
+
+def valid_home_url(url: str) -> bool:
+    """True for an absolute site path like '/pun/sys/protein-queries/'."""
+    if not HOME_URL_PATH.fullmatch(url):
+        return False
+    if "//" in url or ".." in url or "\\" in url:
+        return False
+    # Each run of characters from '%' up to the next boundary must be a whole number of
+    # well-formed escapes; this is what a bare '%' in the class above would have skipped.
+    return all(PERCENT_ESCAPE.fullmatch(run) for run in re.findall(r"%[^/]*", url))
+
+
+def submit_report_job(folder, home_url: str = ""):
     """Submit the complete report to PBS; Passenger performs no report calculations."""
     job_path = folder / "job.json"
     if job_path.is_file():
@@ -182,6 +207,10 @@ def submit_report_job(folder):
         python, "-m", "protein_agent.report", "--input", str(folder / "input.fasta"),
         "--output", str(folder), "--foldseek",
     ]
+    if home_url:
+        if not valid_home_url(home_url):
+            raise RuntimeError("configured report home URL is not an absolute site path")
+        command.extend(["--home-url", home_url])
     accession = request.get("accession")
     if isinstance(accession, str) and accession:
         command.extend(["--accession", accession])
@@ -494,7 +523,10 @@ def application(environ, start_response):
                 if recipient:
                     request["email"] = recipient
                 _write_json(folder / "request.json", request)
-                submit_report_job(folder)
+                # The compute job bakes the report's home link, so it must learn the
+                # mount prefix here: a relative "../../" resolves against
+                # /pun/... and 404s once the report is served from /results/.
+                submit_report_job(folder, home_url=prefix + "/")
             except (OSError, RuntimeError):
                 shutil.rmtree(folder)
                 raise

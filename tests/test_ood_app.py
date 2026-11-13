@@ -97,8 +97,9 @@ def test_every_submission_queues_without_local_report(
     monkeypatch.setattr(ood_app, "PBS_STATUS_COMMAND", "/definitely/missing/qstat")
     observed = {}
 
-    def fake_submit(folder):
+    def fake_submit(folder, home_url=""):
         observed["folder"] = folder
+        observed["home_url"] = home_url
         observed["sequence"] = (folder / "input.fasta").read_text()
         observed["request"] = json.loads((folder / "request.json").read_text())
         assert not (folder / "report.html").exists()
@@ -115,6 +116,7 @@ def test_every_submission_queues_without_local_report(
     assert response["status"] == "303 See Other"
     assert observed["sequence"] == sequence
     assert observed["request"] == {"accession": accession}
+    assert observed["home_url"] == "/pun/dev/protein-queries/"
     pending = request(
         "GET", response["headers"]["Location"].removeprefix("/pun/dev/protein-queries")
     )
@@ -159,7 +161,9 @@ def test_reconcile_pbs_status_maps_scheduler_state(monkeypatch, tmp_path):
 
 def test_submission_rejects_free_text_email_and_uses_remote_user(monkeypatch, tmp_path):
     monkeypatch.setattr(ood_app, "ROOT", tmp_path)
-    monkeypatch.setattr(ood_app, "submit_report_job", lambda _folder: {"status": "queued"})
+    monkeypatch.setattr(
+        ood_app, "submit_report_job", lambda _folder, home_url="": {"status": "queued"}
+    )
     _form, cookie, csrf = form_cookie()
     free_text = request(
         "POST", "/run",
@@ -207,7 +211,7 @@ def test_submission_failure_removes_partial_request(monkeypatch, tmp_path):
     monkeypatch.setattr(ood_app, "ROOT", tmp_path)
     monkeypatch.setattr(
         ood_app, "submit_report_job",
-        lambda _folder: (_ for _ in ()).throw(RuntimeError("qsub unavailable")),
+        lambda _folder, home_url="": (_ for _ in ()).throw(RuntimeError("qsub unavailable")),
     )
     _form, cookie, csrf = form_cookie()
     response = request(
@@ -353,6 +357,88 @@ def test_qsub_timeout_without_output_records_unknown(monkeypatch, tmp_path):
     assert "Submission outcome unknown" in page
     assert "http-equiv='refresh'" in page and "Submit a new report" in page
     assert "Open report when ready" in page
+
+
+def _submission_folder(tmp_path):
+    folder = tmp_path / "report"
+    folder.mkdir()
+    (folder / "input.fasta").write_text(">x\nACDEFGHIKLMNPQRSTVWY")
+    (folder / "request.json").write_text(json.dumps({"accession": ""}))
+    return folder
+
+
+def test_home_url_reaches_the_real_pbs_script(monkeypatch, tmp_path):
+    """The real submission path must accept the documented mount prefix.
+
+    This calls submit_report_job itself, mocking only subprocess.run: the home-URL
+    validation lives inside it, so a stubbed submit_report_job would never execute it.
+    '/pun/sys/protein-queries/' is the documented deployment prefix; the earlier regex
+    rejected every internal slash, which would have 503'd every submission there.
+    """
+    folder = _submission_folder(tmp_path)
+    monkeypatch.setattr(ood_app, "PBS_SUBMIT_COMMAND", "qsub")
+    monkeypatch.setattr(ood_app, "EXTENDED_PYTHON", "/compute/project/.venv/bin/python")
+    monkeypatch.setattr(
+        ood_app.subprocess, "run",
+        lambda *_args, **_kwargs: SimpleNamespace(returncode=0, stdout="123.server\n"),
+    )
+    result = ood_app.submit_report_job(folder, home_url="/pun/sys/protein-queries/")
+    assert result == {"status": "queued", "job_id": "123.server"}
+    script = (folder / ".report.pbs").read_text()
+    assert "--home-url /pun/sys/protein-queries/" in script
+
+
+@pytest.mark.parametrize("bad", [
+    "../../",
+    "results/",
+    "https://evil.example/",
+    "//double-slash",
+    "/traversal/../etc",
+    "/back\\slash",
+    "/space path",
+    "/control\x1fchar",
+])
+def test_home_url_validation_rejects_non_site_paths(monkeypatch, tmp_path, bad):
+    """An invalid configured URL must fail before any job artefact is written."""
+    folder = _submission_folder(tmp_path)
+    monkeypatch.setattr(ood_app, "PBS_SUBMIT_COMMAND", "qsub")
+    monkeypatch.setattr(ood_app, "EXTENDED_PYTHON", "/compute/project/.venv/bin/python")
+    monkeypatch.setattr(
+        ood_app.subprocess, "run", lambda *_args, **_kwargs: pytest.fail("qsub must not run")
+    )
+    with pytest.raises(RuntimeError, match="home URL"):
+        ood_app.submit_report_job(folder, home_url=bad)
+    assert not (folder / ".report.pbs").exists()
+    assert not (folder / ".submission-reserved").exists()
+
+
+@pytest.mark.parametrize("percent", ["/a%zzb", "/a%zb", "/a%2", "/a%2Fb", "/a%2eb"])
+def test_home_url_validation_requires_well_formed_percent_escapes(percent):
+    """A lone '%' must not be legal just because it sits in an otherwise permissive class.
+
+    '%-' inside a character class is parsed as the RANGE %..-, which silently admits '%' as a
+    literal and lets a malformed escape through; '%' is therefore kept out of the class and
+    every '%' in the path must form a complete %XX. Encoded separators and dots are rejected
+    outright: the value comes from SCRIPT_NAME, so '%2F' must never be re-read as '/'.
+    """
+    assert ood_app.valid_home_url(percent) is False
+
+
+@pytest.mark.parametrize("mount", [
+    "/",
+    "/pun/sys/protein-queries/",
+    "/pun/dev/protein-queries/",
+    "/dev/protein-queries",
+    "/pun/sys/dash_board/",
+])
+def test_home_url_validation_accepts_real_ood_mount_prefixes(mount):
+    """Every documented deployment shape must survive validation.
+
+    The app is served under /sys, /dev, and the local root alike, and the earlier regexes
+    rejected every path containing an internal slash -- which is all of these but the root --
+    turning submission into a deleted folder plus a 503.
+    """
+    assert ood_app.valid_home_url(mount) is True
 
 
 def test_submit_report_job_writes_one_full_pbs_job(monkeypatch, tmp_path):
