@@ -23,6 +23,7 @@ draws the one it is given and reports what was actually visible in it.
 
 from __future__ import annotations
 
+import contextlib
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -150,6 +151,9 @@ def render_structure_png(
     selection = f"chain {chain_id}" if chain_id else "all"
     out_path.parent.mkdir(parents=True, exist_ok=True)
     working = out_path.with_suffix(".working.pdb")
+    # Scratch raster beside its destination: same filesystem, so publication is an
+    # atomic rename rather than a copy that could leave a half-written image served.
+    raster = out_path.with_name(f".{out_path.name}.rendering")
     try:
         cmd.reinitialize()
         # cmd.load accepts a string treated as a filename, so the CIF is handed over as a
@@ -171,25 +175,41 @@ def render_structure_png(
             atom_count = cmd.count_atoms("render_target")
             cmd.set("sele_only", "on")
             cmd.save(str(working), "render_target")
-        # Legacy-PDB suffix keeps upstream's format detection and output naming sane.
-        if working.stat().st_size == 0:
-            return {
-                "status": "unavailable",
-                "reason": f"PyMOL wrote an empty PDB for {identifier} {selection}.",
-                "pdb_id": identifier,
-            }
-        png = out_path.with_suffix(".png")
-        pdb2png(
-            str(working),
-            output=str(png),
-            protein_rotate=VIEWS[view],
-            protein_color="0,0,.6,1,0,0,0,.6,0,.6,.6,0",
-            hetatm_color="1,.65,0" if chain_id is None else None,
-            show_water=False,
-            render_style=render_style,
-            width=width,
-            height=height,
-        )
+            # Legacy-PDB suffix keeps upstream's format detection and output naming sane.
+            if working.stat().st_size == 0:
+                return {
+                    "status": "unavailable",
+                    "reason": f"PyMOL wrote an empty PDB for {identifier} {selection}.",
+                    "pdb_id": identifier,
+                }
+            # [protein-agent] Rasterise to a scratch path, then publish atomically. The
+            # PNG this function reports must be the PNG the caller can serve at
+            # out_path.name: rendering straight onto out_path risks leaving the
+            # always-available matplotlib C-alpha cartoon (written there by the caller)
+            # standing in for a PyMOL image that never landed, which would be a false
+            # provenance claim about what produced the served file.
+            pdb2png(
+                str(working),
+                output=str(raster),
+                protein_rotate=VIEWS[view],
+                protein_color="0,0,.6,1,0,0,0,.6,0,.6,.6,0",
+                hetatm_color="1,.65,0" if chain_id is None else None,
+                show_water=False,
+                render_style=render_style,
+                width=width,
+                height=height,
+            )
+            if not raster.is_file() or raster.stat().st_size == 0:
+                return {
+                    "status": "unavailable",
+                    "reason": (
+                        f"The PyMOL raytracer wrote no image for {identifier} {selection}; "
+                        "the previously rendered C-alpha trace is left in place and is "
+                        "not presented as a PyMOL render."
+                    ),
+                    "pdb_id": identifier,
+                }
+            raster.replace(out_path)
     except (StructureRenderError, ValueError, OSError) as exc:
         return {
             "status": "unavailable",
@@ -206,11 +226,11 @@ def render_structure_png(
             "pdb_id": identifier,
         }
     finally:
+        # Only a verified render is ever published to out_path; scratch files go.
         working.unlink(missing_ok=True)
-        try:
+        raster.unlink(missing_ok=True)
+        with contextlib.suppress(Exception):  # engine teardown must never break a report
             cmd.delete("all")
-        except Exception:  # pragma: no cover - engine teardown must never break a report
-            pass
 
     return {
         "status": "rendered",
