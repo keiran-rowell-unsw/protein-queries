@@ -411,10 +411,7 @@ def plot_position_map(
             "predicted_tracks": "sequon/deamidation pattern match on the analysed sequence",
         },
         "caveats": [
-            "hollow markers are sequence-pattern predictions and do not establish that any "
-            "modification occurs",
-            "positions refer to the analysed sequence, which may be an isoform or construct "
-            "rather than the canonical entry",
-            "absence of a marker is not evidence that a modification is absent",
+            "Hollow markers are sequence predictions and do not establish that any true modification",
+            "Absence of a marker could be a lack of annotation data, not true absence",
         ],
     }

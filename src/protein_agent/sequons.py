@@ -214,17 +214,17 @@ def predicted_motifs(
     }
     if sequons:
         verdict = (
-            f"{len(sequons)} N-glycan sequon(s) present at position(s) "
-            f"{', '.join(str(item['position']) for item in sequons[:MAX_FEATURE_LABELS])}"
-            + (
-                f" (+{len(sequons) - MAX_FEATURE_LABELS} more)"
-                if len(sequons) > MAX_FEATURE_LABELS
-                else ""
-            )
-            + f". {counts['confirmed']} confirmed by annotation, "
-            f"{counts['predicted_only']} predicted only. Presence of a sequon does not "
-            "establish that the site is glycosylated."
-        )
+      #     f"{len(sequons)} N-glycan sequon(s) present at position(s) "
+      #     f"{', '.join(str(item['position']) for item in sequons[:MAX_FEATURE_LABELS])}"
+      #     + (
+      #         f" (+{len(sequons) - MAX_FEATURE_LABELS} more)"
+      #         if len(sequons) > MAX_FEATURE_LABELS
+      #         else ""
+      #     )
+      #     + f". {counts['confirmed']} confirmed by annotation, "
+      #     f"{counts['predicted_only']} predicted only. Presence of a sequon does not "
+      #     "establish that the site is glycosylated."
+      # )
     else:
         verdict = (
             "No N-X-[ST] sequon was found in the analysed sequence. Absence of a sequon is "

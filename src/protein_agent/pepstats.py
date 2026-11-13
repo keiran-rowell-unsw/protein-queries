@@ -128,8 +128,8 @@ def dayhoff_stats(sequence: str) -> dict[str, dict[str, float]]:
         molpc = 100.0 * count / length
         out[aa] = {
             "number": count,
-            "mole_percent": round(molpc, 3),
-            "dayhoff_stat": round(molpc / freq, 3) if freq else float("inf"),
+            "mole_percent": round(molpc, 1),
+            "dayhoff_stat": round(molpc / freq, 1) if freq else float("inf"),
         }
     return out
 

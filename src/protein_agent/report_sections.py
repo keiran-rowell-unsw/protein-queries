@@ -185,7 +185,7 @@ def render_motif_section(data: dict[str, Any]) -> str:
     summary = _rows(
         [
             (
-                "N-glycan sequons",
+                "N-glycan sequons (potential glycosylation site)",
                 f"{len(sequons)} ({counts.get('confirmed', 0)} annotated in the entry, "
                 f"{counts.get('predicted_only', 0)} predicted only)",
             ),
@@ -220,7 +220,7 @@ def render_position_map_section(data: dict[str, Any]) -> str:
     caveats = "".join(f"<li>{html.escape(str(item))}</li>" for item in record.get("caveats", []))
     return (
         "<h2>Modifications along the sequence</h2>"
-        f"<p>Tracks drawn: {html.escape(drawn) or 'none'}.</p>"
+        # f"<p>Tracks drawn: {html.escape(drawn) or 'none'}.</p>"
         '<img src="positions.png" alt="Feature positions along the analysed sequence">'
         '<p><a href="positions.png" download>Download the position map</a></p>'
         + (f"<ul>{caveats}</ul>" if caveats else "")

@@ -842,10 +842,10 @@ def render_html(data: dict, *, generated_at: str, home_url: str = "../../") -> s
         _row("Molecular weight", f"{data['molecular_weight_da']} Da"),
         _row("Isoelectric point (pI)", data["isoelectric_point"]),
         _row("Net charge at pH 7", data["net_charge_pH_7"]),
-        _row("Average hydropathy (GRAVY)", data["gravy_kyte_doolittle"]),
+        _row("Average hydropathy [positive is hydrophobic]", data["gravy_kyte_doolittle"]),
         _row("Aromatic amino-acid fraction", f"{data['aromaticity_iron_dos_santos']:.1%}"),
         _row(
-            "Instability index (sequence estimate; > 40 predicts an unstable protein)",
+            "Instability index [> 40 predicts an unstable protein]",
             data["instability_index_guruprasad"],
         ),
         _row("A280 extinction coefficient (reduced)", f"{ext['reduced']} M⁻¹ cm⁻¹"),
@@ -878,7 +878,6 @@ def render_html(data: dict, *, generated_at: str, home_url: str = "../../") -> s
         )
         disorder_section = (
             "<h2>Predicted disorder</h2>"
-            f"<p>{html.escape(region_text)} This is a sequence-based prediction, not a "
             "measured structure.</p>"
             '<img src="disorder.png" alt="Predicted disorder scores along the sequence">'
             '<p><a href="disorder.png" download>Download the disorder plot</a></p>'

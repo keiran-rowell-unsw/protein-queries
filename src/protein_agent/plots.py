@@ -72,7 +72,7 @@ def plot_hydropathy(
     ax.set_xlabel("residue position", fontsize=9)
     ax.set_ylabel("hydropathy index", fontsize=9)
     ax.set_title(
-        f"{label} — Kyte-Doolittle, {window}-residue centred window",
+        f"{label} — Kyte-Doolittle",
         fontsize=10.5,
         loc="left",
     )
