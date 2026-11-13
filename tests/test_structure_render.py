@@ -54,10 +54,18 @@ class FakeCmd:
             # The intermediate legacy-PDB export always succeeds; the caller checks it.
             with open(path, "w") as handle:
                 handle.write("ATOM      1  CA  ALA A   1\n")
-        elif self.write_png:
-            with open(path, "wb") as handle:
-                handle.write(FAKE_PNG)
-        # else: a raytracer that produced nothing leaves no file behind.
+        elif str(path).endswith(".png"):
+            # PyMOL infers the raster format from the filename suffix; a destination that
+            # is not *.png would be written as (or rejected as) something else entirely.
+            if self.write_png:
+                with open(path, "wb") as handle:
+                    handle.write(FAKE_PNG)
+            # else: a raytracer that produced nothing leaves no file behind.
+        else:
+            raise AssertionError(
+                f"png destination {path!r} does not end in .png; PyMOL would not "
+                "infer the raster format from it"
+            )
 
     def orient(self):
         self._record("orient")
@@ -107,7 +115,7 @@ def test_the_published_png_is_the_rendered_png(tmp_path, fake_pymol):
     assert out_path.read_bytes() == FAKE_PNG
     # No double-suffix artefact, and no scratch file left beside the report.
     assert not (tmp_path / "structure.png.png").exists()
-    assert not (tmp_path / ".structure.png.rendering").exists()
+    assert not (tmp_path / ".structure.rendering.png").exists()
     assert not (tmp_path / "structure.working.pdb").exists()
     assert list(tmp_path.iterdir()) == [out_path]
 
@@ -133,7 +141,7 @@ def test_a_failed_raytrace_leaves_no_false_provenance(tmp_path, fake_pymol):
     record = render_structure_png("1M5C", out_path=out_path, coordinates=b"coordinates")
     assert record["status"] == "unavailable"
     assert out_path.read_bytes() == b"cartoon"  # the cartoon is untouched, and unclaimed
-    assert not (tmp_path / ".structure.png.rendering").exists()
+    assert not (tmp_path / ".structure.rendering.png").exists()
 
 
 def test_the_session_is_cleaned_and_targeted(tmp_path, fake_pymol):

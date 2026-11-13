@@ -153,7 +153,8 @@ def render_structure_png(
     working = out_path.with_suffix(".working.pdb")
     # Scratch raster beside its destination: same filesystem, so publication is an
     # atomic rename rather than a copy that could leave a half-written image served.
-    raster = out_path.with_name(f".{out_path.name}.rendering")
+    # The name keeps the .png suffix because PyMOL infers the output format from it.
+    raster = out_path.with_name(f".{out_path.stem}.rendering.png")
     try:
         cmd.reinitialize()
         # cmd.load accepts a string treated as a filename, so the CIF is handed over as a
